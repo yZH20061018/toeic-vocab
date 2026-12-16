@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>TOEIC Engine &amp; Storage Unit Tests</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 20px; background: #0f172a; color: #e2e8f0; }
+    .pass { color: #4ade80; }
+    .fail { color: #f87171; font-weight: 700; }
+    pre { background: #1e293b; padding: 12px; border-radius: 8px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>TOEIC Engine &amp; Storage Automated Tests</h1>
+  <div id="test-summary">Running...</div>
+  <pre id="test-log"></pre>
+
+  <script src="../public/js/engine.js"></script>
+  <script src="../public/js/storage.js"></script>
+  <script>
+    (function runTests() {
+      const results = [];
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || "Assertion failed");
+      }
+      function assertEqual(actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error((msg ? msg + ": " : "") + "expected " + JSON.stringify(expected) + ", got " + JSON.stringify(actual));
+        }
+      }
+      function test(name, fn) {
+        try {
+          fn();
+          results.push({ name, ok: true });
+        } catch (err) {
+          results.push({ name, ok: false, error: err && err.message ? err.message : String(err) });
+        }
+      }
+
+      // Deterministic LCG PRNG
+      function makeRng(seed) {
+        let s = seed >>> 0;
+        return function () {
+          s = (1664525 * s + 1013904223) >>> 0;
+          return s / 4294967296;
+        };
+      }
+
+      const sampleWords = [
+        { id: "u01_01", unit: 1, order: 1, en: "receptionist", pos: "n.", zh: "接待員", videoId: "Hlr288aQouM", timestamp: "00:27", seconds: 27 },
+        { id: "u01_02", unit: 1, order: 2, en: "dentist", pos: "n.", zh: "牙醫", videoId: "Hlr288aQouM", timestamp: "00:55", seconds: 55 },
+        { id: "u01_03", unit: 1, order: 3, en: "surgeon", pos: "n.", zh: "外科醫生", videoId: "Hlr288aQouM", timestamp: "01:55", seconds: 115 },
+        { id: "u01_04", unit: 1, order: 4, en: "architect", pos: "n.", zh: "建築師", videoId: "Hlr288aQouM", timestamp: "09:00", seconds: 540 },
+        { id: "u01_05", unit: 1, order: 5, en: "Receptionist", pos: "n.", zh: "櫃檯人員", videoId: "Hlr288aQouM", timestamp: "09:30", seconds: 570 },
+        { id: "u01_06", unit: 1, order: 6, en: "front desk", pos: "n.", zh: "接待員", videoId: "Hlr288aQouM", timestamp: "10:00", seconds: 600 },
+        { id: "u02_01", unit: 2, order: 1, en: "board", pos: "v.", zh: "登機；上車", videoId: "1nrXncswKPw", timestamp: "00:39", seconds: 39 },
+        { id: "u02_02", unit: 2, order: 2, en: "ferry", pos: "n.", zh: "渡輪", videoId: "1nrXncswKPw", timestamp: "07:31", seconds: 451 }
+      ];
+
+      test("computeWeight follows exponential decay, floor 0.05, and wrong boost clamped to 2.0", () => {
+        const E = window.ToeicEngine;
+        assert(E, "ToeicEngine must exist");
+        assertEqual(E.computeWeight(undefined), 1.0, "unseen weight");
+        assertEqual(E.computeWeight({ correct: 0, wrong: 0 }), 1.0, "c=0,w=0");
+        assertEqual(E.computeWeight({ correct: 1, wrong: 0 }), 0.5, "c=1,w=0");
+        assertEqual(E.computeWeight({ correct: 2, wrong: 0 }), 0.25, "c=2,w=0");
+        assertEqual(E.computeWeight({ correct: 3, wrong: 0 }), 0.125, "c=3,w=0");
+        assertEqual(E.computeWeight({ correct: 5, wrong: 0 }), 0.05, "c=5 floor");
+        assertEqual(E.computeWeight({ correct: 0, wrong: 6 }), 2.0, "wrong cap 2.0");
+        assertEqual(E.computeWeight({ correct: 1, wrong: 2 }), 0.75, "c=1,w=2");
+      });
+
+      test("recordAnswer updates seen, correct, wrong, and lastAnsweredAt", () => {
+        const E = window.ToeicEngine;
+        let recs = {};
+        recs = E.recordAnswer(recs, "u01_01", true, 1000);
+        assertEqual(recs.u01_01.seen, true);
+        assertEqual(recs.u01_01.correct, 1);
+        assertEqual(recs.u01_01.wrong, 0);
+        assertEqual(recs.u01_01.lastAnsweredAt, 1000);
+        recs = E.recordAnswer(recs, "u01_01", false, 2000);
+        assertEqual(recs.u01_01.correct, 1);
+        assertEqual(recs.u01_01.wrong, 1);
+        assertEqual(recs.u01_01.lastAnsweredAt, 2000);
+      });
+
+      test("pickWeightedWord strongly favors lower correct count statistically", () => {
+        const E = window.ToeicEngine;
+        const pool = [sampleWords[0], sampleWords[1]];
+        const recs = {
+          u01_01: { seen: false, correct: 0, wrong: 0 },
+          u01_02: { seen: true, correct: 3, wrong: 0 }
+        };
+        const rng = makeRng(42);
+        let c0 = 0;
+        for (let i = 0; i < 2000; i++) {
+          const picked = E.pickWeightedWord(pool, recs, [], rng);
+          if (picked.id === "u01_01") c0++;
+        }
+        const ratio = c0 / 2000;
+        assert(ratio >= 0.84 && ratio <= 0.93, "Expected ~0.889 ratio, got " + ratio);
+      });
+
+      test("pickWeightedWord handles small pools and avoids last 3 recentIds when possible", () => {
+        const E = window.ToeicEngine;
+        const rng = makeRng(7);
+        const smallPool = [sampleWords[0], sampleWords[1]];
+        const pickedSmall = E.pickWeightedWord(smallPool, {}, ["u01_01", "u01_02"], rng);
+        assert(pickedSmall !== null, "Small pool must not return null");
+
+        const largerPool = sampleWords.slice(0, 5);
+        const recent = ["u01_01", "u01_02", "u01_03"];
+        for (let i = 0; i < 40; i++) {
+          const p = E.pickWeightedWord(largerPool, {}, recent, rng);
+          assert(!recent.includes(p.id), "Should avoid last 3 recentIds when pool > 3, got " + p.id);
+        }
+      });
+
+      test("pickUnseenWord sequential order, skips seen, returns null when exhausted", () => {
+        const E = window.ToeicEngine;
+        const pool = [sampleWords[0], sampleWords[1]];
+        const first = E.pickUnseenWord(pool, {}, "sequential", makeRng(1));
+        assertEqual(first.id, "u01_01");
+        const second = E.pickUnseenWord(pool, { u01_01: { seen: true, correct: 1, wrong: 0 } }, "sequential", makeRng(1));
+        assertEqual(second.id, "u01_02");
+        const done = E.pickUnseenWord(
+          pool,
+          { u01_01: { seen: true, correct: 1, wrong: 0 }, u01_02: { seen: true, correct: 0, wrong: 1 } },
+          "sequential",
+          makeRng(1)
+        );
+        assertEqual(done, null);
+      });
+
+      test("buildQuestion produces 4 unique options, dedups en & zh, and falls back globally for small units", () => {
+        const E = window.ToeicEngine;
+        const rng = makeRng(99);
+        // Unit 1 has duplicate normalized en ("Receptionist") and duplicate zh ("接待員")
+        for (let i = 0; i < 30; i++) {
+          const qEn = E.buildQuestion(sampleWords[0], sampleWords, "en-to-zh", rng);
+          assertEqual(qEn.direction, "en-to-zh");
+          assertEqual(qEn.options.length, 4);
+          assertEqual(qEn.options.filter(o => o.isCorrect).length, 1);
+          const zhSet = new Set(qEn.options.map(o => o.text));
+          assertEqual(zhSet.size, 4, "en-to-zh options must have 4 distinct Chinese texts");
+
+          const qZh = E.buildQuestion(sampleWords[0], sampleWords, "zh-to-en", rng);
+          assertEqual(qZh.direction, "zh-to-en");
+          assertEqual(qZh.options.length, 4);
+          const enSet = new Set(qZh.options.map(o => o.text.trim().toLowerCase()));
+          assertEqual(enSet.size, 4, "zh-to-en options must have 4 distinct normalized English texts");
+        }
+
+        // Unit 2 has only 2 words; must fall back to global words for 4 options
+        const qSmallUnit = E.buildQuestion(sampleWords[6], sampleWords, "en-to-zh", rng);
+        assertEqual(qSmallUnit.options.length, 4, "Must backfill distractors from global pool");
+      });
+
+      test("ToeicStorage recovers from corrupt JSON, blocked storage, and sanitizes malicious import", () => {
+        const S = window.ToeicStorage;
+        assert(S, "ToeicStorage must exist");
+        assertEqual(S.STORAGE_KEY, "toeic_parker_state_v1");
+
+        // Corrupt JSON
+        const badStore = { getItem: () => "{broken json", setItem: () => {} };
+        const loadedBad = S.loadState(badStore);
+        assertEqual(loadedBad.version, 1);
+        assertEqual(Object.keys(loadedBad.records).length, 0);
+
+        // Blocked storage (private mode SecurityError)
+        const throwingStore = {
+          getItem: () => { throw new Error("SecurityError"); },
+          setItem: () => { throw new Error("QuotaExceededError"); }
+        };
+        const loadedBlocked = S.loadState(throwingStore);
+        assertEqual(loadedBlocked.version, 1);
+        assertEqual(S.saveState(loadedBlocked, throwingStore), false);
+
+        // Malicious import sanitization (prototype pollution + bad types)
+        const malicious = JSON.stringify({
+          version: 1,
+          records: {
+            "__proto__": { seen: true, correct: 99, wrong: 0 },
+            "constructor": { seen: true, correct: 99, wrong: 0 },
+            "u01_01": { seen: "yes", correct: -5, wrong: 2.9, lastAnsweredAt: 12345 },
+            "u01_02": { seen: true, correct: 3, wrong: 0, lastAnsweredAt: 54321 }
+          },
+          session: { activeTab: "invalid", quizMode: "zh-to-en" }
+        });
+        const imp = S.importProgressPayload(malicious);
+        assertEqual(imp.ok, true);
+        assertEqual(Object.prototype.hasOwnProperty.call(imp.state.records, "__proto__"), false);
+        assertEqual(Object.prototype.hasOwnProperty.call(imp.state.records, "constructor"), false);
+        assertEqual(imp.state.records.u01_01.correct, 0, "negative correct clamped to 0");
+        assertEqual(imp.state.records.u01_01.wrong, 2, "float wrong floored");
+        assertEqual(imp.state.records.u01_02.correct, 3);
+        assertEqual(imp.state.session.activeTab, "quiz", "invalid tab falls back to quiz");
+        assertEqual(imp.state.session.quizMode, "zh-to-en");
+
+        // Round-trip export/import
+        const exported = S.exportProgressPayload(imp.state);
+        const reimported = S.importProgressPayload(exported);
+        assertEqual(reimported.ok, true);
+        assertEqual(reimported.state.records.u01_02.correct, 3);
+      });
+
+      test("ToeicStorage rejects null/array records, clamps Infinity, caps size, and blocks forged questions", () => {
+        const S = window.ToeicStorage;
+        const E = window.ToeicEngine;
+
+        // Fail-closed on null or array records
+        assertEqual(S.importProgressPayload('{"records":null}').ok, false, "null records must fail");
+        assertEqual(S.importProgressPayload('{"records":[]}').ok, false, "array records must fail");
+        assertEqual(S.importProgressPayload('[]').ok, false, "root array must fail");
+
+        // Reject oversized payload (> 2MB)
+        const huge = '{"records":{},"pad":"' + "a".repeat(2 * 1024 * 1024 + 10) + '"}';
+        assertEqual(S.importProgressPayload(huge).ok, false, "oversized import must fail");
+
+        // Infinity / 1e308 counts must not poison computeStats with NaN
+        const infImp = S.importProgressPayload(JSON.stringify({
+          records: {
+            u01_01: { seen: true, correct: "Infinity", wrong: 1e308, lastAnsweredAt: "Infinity" }
+          }
+        }));
+        assertEqual(infImp.ok, true);
+        assertEqual(infImp.state.records.u01_01.correct, 0, "Infinity correct becomes 0");
+        assertEqual(infImp.state.records.u01_01.wrong, 1000000, "huge wrong clamped to 1000000");
+        const stats = E.computeStats(sampleWords, infImp.state.records);
+        assert(!Number.isNaN(stats.accuracy), "accuracy must never be NaN");
+
+        // Forged active question must be cleared on import, and forged isCorrect ignored in sanitizeState
+        const forged = {
+          version: 1,
+          records: { u01_01: { seen: true, correct: 1, wrong: 0 } },
+          session: {
+            currentQuizQuestion: {
+              wordId: "u01_01",
+              direction: "en-to-zh",
+              prompt: "PHISHING",
+              promptPos: "n.",
+              options: [
+                { id: "u01_01", text: "A", isCorrect: false },
+                { id: "u01_02", text: "B", isCorrect: true },
+                { id: "u01_03", text: "C", isCorrect: true },
+                { id: "u01_04", text: "D", isCorrect: false }
+              ]
+            }
+          }
+        };
+        const impForged = S.importProgressPayload(JSON.stringify(forged));
+        assertEqual(impForged.ok, true);
+        assertEqual(impForged.state.session.currentQuizQuestion, null, "import must clear active question");
+
+        const sanForged = S.sanitizeState(forged);
+        const q = sanForged.session.currentQuizQuestion;
+        assert(q !== null, "valid IDs survive sanitizeState");
+        assertEqual(q.options.filter(o => o.isCorrect).length, 1, "exactly 1 correct option derived from wordId");
+        assertEqual(q.options.find(o => o.id === "u01_01").isCorrect, true, "isCorrect strictly matches wordId");
+      });
+
+      test("filterAndSortWords and computeStats handle search, status, sorting, and accuracy", () => {
+        const E = window.ToeicEngine;
+        const recs = {
+          u01_01: { seen: true, correct: 3, wrong: 0 },
+          u01_02: { seen: true, correct: 0, wrong: 2 }
+        };
+        const stats = E.computeStats(sampleWords, recs);
+        assertEqual(stats.total, 8);
+        assertEqual(stats.seen, 2);
+        assertEqual(stats.unseen, 6);
+        assertEqual(stats.mastered, 1);
+        assertEqual(stats.accuracy, 60);
+
+        const wrongOnly = E.filterAndSortWords(sampleWords, recs, { status: "wrong" });
+        assertEqual(wrongOnly.length, 1);
+        assertEqual(wrongOnly[0].id, "u01_02");
+
+        const byWeight = E.filterAndSortWords(sampleWords.slice(0, 3), recs, { sortBy: "weight-desc" });
+        assertEqual(byWeight[0].id, "u01_02", "wrong word has highest weight (1.5)");
+        assertEqual(byWeight[2].id, "u01_01", "mastered word has lowest weight (0.125)");
+
+        const searchZh = E.filterAndSortWords(sampleWords, recs, { query: "渡輪" });
+        assertEqual(searchZh.length, 1);
+        assertEqual(searchZh[0].id, "u02_02");
+      });
+
+      test("computeWordSimilarity and buildQuestion select visually similar confusable distractors", () => {
+        const E = window.ToeicEngine;
+        assert(typeof E.computeWordSimilarity === "function", "computeWordSimilarity must be exported");
+        assert(
+          E.computeWordSimilarity("defer", "refer") > E.computeWordSimilarity("defer", "architecture"),
+          "refer should be much more similar to defer than architecture"
+        );
+        assert(
+          E.computeWordSimilarity("defer", "deter") > E.computeWordSimilarity("defer", "hospital"),
+          "deter should be much more similar to defer than hospital"
+        );
+
+        const target = { id: "u65_01", unit: 65, order: 1, en: "defer", pos: "v.", zh: "延期；推遲", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 };
+        const pool = [
+          target,
+          { id: "u10_01", unit: 10, order: 1, en: "architecture", pos: "n.", zh: "建築學", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 },
+          { id: "u10_02", unit: 10, order: 2, en: "hospital", pos: "n.", zh: "醫院", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 },
+          { id: "u10_03", unit: 10, order: 3, en: "umbrella", pos: "n.", zh: "雨傘", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 },
+          { id: "u20_01", unit: 20, order: 1, en: "refer", pos: "v.", zh: "參考；提及", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 },
+          { id: "u20_02", unit: 20, order: 2, en: "deter", pos: "v.", zh: "威懾；阻止", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 },
+          { id: "u20_03", unit: 20, order: 3, en: "differ", pos: "v.", zh: "不同；有差異", videoId: "Hlr288aQouM", timestamp: "00:10", seconds: 10 }
+        ];
+        const q = E.buildQuestion(target, pool, "zh-to-en", makeRng(123));
+        const optTexts = q.options.map(o => o.text).sort();
+        assertEqual(JSON.stringify(optTexts), JSON.stringify(["defer", "deter", "differ", "refer"]), "should pick the 3 visually similar words");
+      });
+
+      test("toggleFavorite, clearWrongRecord, and filterAndSortWords favorite filter", () => {
+        const E = window.ToeicEngine;
+        assert(typeof E.toggleFavorite === "function", "toggleFavorite must be exported");
+        assert(typeof E.clearWrongRecord === "function", "clearWrongRecord must be exported");
+
+        let favs = E.toggleFavorite([], "u01_01");
+        assertEqual(JSON.stringify(favs), JSON.stringify(["u01_01"]));
+        favs = E.toggleFavorite(favs, "u01_02");
+        assertEqual(JSON.stringify(favs), JSON.stringify(["u01_01", "u01_02"]));
+        favs = E.toggleFavorite(favs, "u01_01");
+        assertEqual(JSON.stringify(favs), JSON.stringify(["u01_02"]));
+
+        const recs = {
+          u01_01: { seen: true, correct: 2, wrong: 3, lastAnsweredAt: 5000 }
+        };
+        const cleared = E.clearWrongRecord(recs, "u01_01");
+        assertEqual(cleared.u01_01.wrong, 0);
+        assertEqual(cleared.u01_01.correct, 2);
+        assertEqual(cleared.u01_01.seen, true);
+        assertEqual(cleared.u01_01.lastAnsweredAt, 5000);
+        assertEqual(recs.u01_01.wrong, 3, "clearWrongRecord must not mutate input");
+
+        const favList = E.filterAndSortWords(sampleWords, recs, { status: "favorite", favorites: favs });
+        assertEqual(favList.length, 1);
+        assertEqual(favList[0].id, "u01_02");
+      });
+
+      test("ToeicStorage persists, sanitizes, and imports favorites and new tabs", () => {
+        const S = window.ToeicStorage;
+        const san = S.sanitizeState({
+          favorites: ["u01_01", "u01_01", "bad_id", 123, "u02_01"],
+          records: { u01_01: { seen: true, correct: 1, wrong: 1, lastAnsweredAt: 100 } },
+          session: { activeTab: "wrongbook" }
+        });
+        assertEqual(JSON.stringify(san.favorites), JSON.stringify(["u01_01", "u02_01"]));
+        assertEqual(san.session.activeTab, "wrongbook");
+
+        const exported = JSON.parse(S.exportProgressPayload(san));
+        assertEqual(JSON.stringify(exported.favorites), JSON.stringify(["u01_01", "u02_01"]));
+
+        const imported = S.importProgressPayload(JSON.stringify(exported));
+        assertEqual(imported.ok, true);
+        assertEqual(JSON.stringify(imported.state.favorites), JSON.stringify(["u01_01", "u02_01"]));
+
+        const legacyImported = S.importProgressPayload(JSON.stringify({
+          version: 1,
+          records: { u01_01: { seen: true, correct: 1, wrong: 0 } }
+        }));
+        assertEqual(legacyImported.ok, true);
+        assertEqual(JSON.stringify(legacyImported.state.favorites), JSON.stringify([]));
+      });
+
+      const passed = results.filter(r => r.ok).length;
+      const failed = results.length - passed;
+      const summaryEl = document.getElementById("test-summary");
+      summaryEl.textContent = "PASS: " + passed + " / FAIL: " + failed;
+      summaryEl.className = failed === 0 ? "pass" : "fail";
+      document.title = (failed === 0 ? "PASS" : "FAIL") + " (" + passed + "/" + results.length + ")";
+      document.getElementById("test-log").textContent = results
+        .map(r => (r.ok ? "[PASS] " + r.name : "[FAIL] " + r.name + " -> " + r.error))
+        .join("\n");
+    })();
+  </script>
+</body>
+</html>
