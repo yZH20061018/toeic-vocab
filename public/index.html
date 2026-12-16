@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#1d4ed8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="多益刷題">
+  <title>多益高頻單字刷題系統｜怕渴英文 82 單元</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/svg+xml" href="./icon.svg">
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png">
+  <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-header">
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-badge" aria-hidden="true">T</div>
+          <div>
+            <h1 class="brand-title">多益高頻單字刷題</h1>
+            <p class="brand-sub" id="header-progress-text">載入詞庫中…</p>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="open-settings-btn" aria-label="進度與備份設定">
+          <span aria-hidden="true">⚙</span>
+          <span class="btn-label">備份</span>
+        </button>
+      </div>
+      <div class="global-progress-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="global-progress-bar">
+        <div class="global-progress-fill" id="global-progress-fill"></div>
+      </div>
+    </header>
+
+    <nav class="tab-nav" aria-label="主要功能分頁">
+      <button type="button" class="tab-btn active" data-tab="quiz" id="tab-quiz">
+        <span class="tab-icon" aria-hidden="true">⚡</span>
+        <span>智慧刷題</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="unseen" id="tab-unseen">
+        <span class="tab-icon" aria-hidden="true">✨</span>
+        <span>未刷專區</span>
+        <span class="badge" id="unseen-badge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="favorites" id="tab-favorites">
+        <span class="tab-icon" aria-hidden="true">⭐</span>
+        <span>我的最愛</span>
+        <span class="badge badge-fav" id="favorites-badge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="wrongbook" id="tab-wrongbook">
+        <span class="tab-icon" aria-hidden="true">📕</span>
+        <span>錯題本</span>
+        <span class="badge badge-wrong" id="wrongbook-badge">0</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="wordlist" id="tab-wordlist">
+        <span class="tab-icon" aria-hidden="true">📚</span>
+        <span>單字總表</span>
+      </button>
+    </nav>
+
+    <main class="main-content">
+      <!-- Smart Weighted Quiz View -->
+      <section id="view-quiz" class="view active" aria-labelledby="tab-quiz">
+        <div class="controls-card">
+          <div class="control-row">
+            <label class="sr-only" for="quiz-unit-select">選擇單元</label>
+            <select id="quiz-unit-select" class="select-input"></select>
+            <button type="button" id="only-wrong-btn" class="toggle-chip" aria-pressed="false">
+              僅刷錯題 <span id="wrong-count-pill">0</span>
+            </button>
+            <button type="button" id="open-wrongbook-btn" class="toggle-chip wrongbook-entry-btn">
+              📕 錯題本
+            </button>
+          </div>
+          <div class="mode-group" role="group" aria-label="刷題題型">
+            <button type="button" class="mode-btn active" data-mode="en-to-zh">英 → 中</button>
+            <button type="button" class="mode-btn" data-mode="zh-to-en">中 → 英</button>
+            <button type="button" class="mode-btn" data-mode="mixed">混合</button>
+          </div>
+        </div>
+        <div id="quiz-stage" class="quiz-stage"></div>
+      </section>
+
+      <!-- Unseen Words Zone View -->
+      <section id="view-unseen" class="view" aria-labelledby="tab-unseen" hidden>
+        <div class="controls-card">
+          <div class="control-row">
+            <label class="sr-only" for="unseen-unit-select">未刷專區單元篩選</label>
+            <select id="unseen-unit-select" class="select-input"></select>
+            <div class="order-group" role="group" aria-label="出題順序">
+              <button type="button" class="order-btn active" data-order="sequential">依序</button>
+              <button type="button" class="order-btn" data-order="random">隨機</button>
+            </div>
+          </div>
+          <div class="control-row control-row-meta">
+            <span class="scope-hint" id="unseen-scope-hint">尚有 0 個未刷單字</span>
+            <div class="mode-group mode-group-compact" role="group" aria-label="未刷專區題型">
+              <button type="button" class="mode-btn" data-mode="en-to-zh">英→中</button>
+              <button type="button" class="mode-btn" data-mode="zh-to-en">中→英</button>
+              <button type="button" class="mode-btn" data-mode="mixed">混合</button>
+            </div>
+          </div>
+        </div>
+        <div id="unseen-stage" class="quiz-stage"></div>
+      </section>
+
+      <!-- Favorites Folder View -->
+      <section id="view-favorites" class="view" aria-labelledby="tab-favorites" hidden>
+        <div class="controls-card">
+          <div class="control-row">
+            <label class="sr-only" for="favorites-unit-select">我的最愛單元篩選</label>
+            <select id="favorites-unit-select" class="select-input"></select>
+            <button type="button" id="favorites-practice-btn" class="primary-btn collection-practice-btn">▶ 練習我的最愛</button>
+          </div>
+          <div class="control-row control-row-meta">
+            <span class="scope-hint" id="favorites-scope-hint">共收藏 0 個單字</span>
+            <div class="mode-group mode-group-compact" role="group" aria-label="我的最愛練習題型">
+              <button type="button" class="mode-btn" data-mode="en-to-zh">英→中</button>
+              <button type="button" class="mode-btn" data-mode="zh-to-en">中→英</button>
+              <button type="button" class="mode-btn" data-mode="mixed">混合</button>
+            </div>
+          </div>
+        </div>
+        <div id="favorites-list-container" class="wordlist-container"></div>
+        <div id="favorites-stage" class="quiz-stage" hidden></div>
+      </section>
+
+      <!-- Cross-Unit Wrong Book View -->
+      <section id="view-wrongbook" class="view" aria-labelledby="tab-wrongbook" hidden>
+        <div class="controls-card">
+          <div class="control-row">
+            <label class="sr-only" for="wrongbook-unit-select">錯題本單元篩選</label>
+            <select id="wrongbook-unit-select" class="select-input"></select>
+            <button type="button" id="wrongbook-practice-btn" class="primary-btn collection-practice-btn">▶ 開始錯題練習</button>
+          </div>
+          <div class="control-row control-row-meta">
+            <span class="scope-hint" id="wrongbook-scope-hint">共收集 0 個錯題</span>
+            <div class="mode-group mode-group-compact" role="group" aria-label="錯題本練習題型">
+              <button type="button" class="mode-btn" data-mode="en-to-zh">英→中</button>
+              <button type="button" class="mode-btn" data-mode="zh-to-en">中→英</button>
+              <button type="button" class="mode-btn" data-mode="mixed">混合</button>
+            </div>
+          </div>
+        </div>
+        <div id="wrongbook-list-container" class="wordlist-container"></div>
+        <div id="wrongbook-stage" class="quiz-stage" hidden></div>
+      </section>
+
+      <!-- Full Word List View -->
+      <section id="view-wordlist" class="view" aria-labelledby="tab-wordlist" hidden>
+        <div class="controls-card wordlist-controls">
+          <input type="search" id="wordlist-search" class="text-input" placeholder="搜尋英文單字或中文釋義…" autocomplete="off">
+          <div class="wordlist-filters">
+            <select id="wordlist-unit-select" class="select-input" aria-label="篩選單元"></select>
+            <select id="wordlist-status-select" class="select-input" aria-label="篩選狀態">
+              <option value="all">全部狀態</option>
+              <option value="unseen">尚未刷過</option>
+              <option value="seen">已經刷過</option>
+              <option value="wrong">曾經答錯</option>
+              <option value="favorite">我的最愛</option>
+            </select>
+            <select id="wordlist-sort-select" class="select-input" aria-label="排序方式">
+              <option value="playlist">影片順序</option>
+              <option value="weight-desc">權重高→低</option>
+              <option value="correct-asc">答對少→多</option>
+              <option value="correct-desc">答對多→少</option>
+            </select>
+          </div>
+          <div class="wordlist-summary" id="wordlist-summary">共 0 筆</div>
+        </div>
+        <div id="wordlist-container" class="wordlist-container"></div>
+        <div class="load-more-wrap" id="load-more-wrap" hidden>
+          <button type="button" id="load-more-btn" class="secondary-btn">載入更多單字</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings & Progress Backup Modal -->
+  <div id="settings-modal" class="modal-backdrop" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="modal-title">學習統計與進度備份</h2>
+        <button type="button" class="close-btn" id="close-settings-btn" aria-label="關閉">✕</button>
+      </div>
+
+      <div class="stats-grid" id="stats-grid">
+        <div class="stat-box"><span class="stat-val" id="stat-seen">0</span><span class="stat-lbl">已刷單字</span></div>
+        <div class="stat-box"><span class="stat-val" id="stat-unseen">0</span><span class="stat-lbl">未刷單字</span></div>
+        <div class="stat-box"><span class="stat-val" id="stat-mastered">0</span><span class="stat-lbl">熟記 (對≥3)</span></div>
+        <div class="stat-box"><span class="stat-val" id="stat-accuracy">0%</span><span class="stat-lbl">總正確率</span></div>
+      </div>
+
+      <div class="modal-section">
+        <label class="switch-row">
+          <span>英選中自動朗讀發音</span>
+          <input type="checkbox" id="auto-speak-checkbox">
+        </label>
+      </div>
+
+      <div class="modal-section">
+        <h3>跨裝置備份／還原（JSON 進度碼）</h3>
+        <div class="btn-row">
+          <button type="button" class="primary-btn" id="copy-backup-btn">複製進度碼</button>
+          <button type="button" class="secondary-btn" id="download-backup-btn">下載 JSON 檔</button>
+          <label class="secondary-btn file-btn">
+            匯入 JSON 檔
+            <input type="file" id="upload-backup-input" accept="application/json,.json" hidden>
+          </label>
+        </div>
+        <textarea id="import-textarea" class="backup-textarea" rows="3" placeholder="在此貼上先前複製的進度碼，再點下方「貼上還原」…"></textarea>
+        <button type="button" class="secondary-btn full-width" id="paste-restore-btn">從上方文字還原進度</button>
+        <p class="backup-feedback" id="backup-feedback" role="status" aria-live="polite"></p>
+      </div>
+
+      <div class="modal-section danger-section">
+        <h3>重置進度</h3>
+        <div id="reset-initial-wrap">
+          <button type="button" class="danger-btn" id="reset-progress-btn">清除所有刷題紀錄</button>
+        </div>
+        <div id="reset-confirm-wrap" class="reset-confirm-box" hidden>
+          <p>確定要清除全部已刷狀態與權重嗎？此操作無法復原。</p>
+          <div class="btn-row">
+            <button type="button" class="danger-btn" id="confirm-reset-btn">確定清除</button>
+            <button type="button" class="secondary-btn" id="cancel-reset-btn">取消</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./js/engine.js"></script>
+  <script src="./js/storage.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>

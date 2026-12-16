@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1d4ed8"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect x="44" y="44" width="424" height="424" rx="84" fill="none" stroke="#60a5fa" stroke-opacity="0.35" stroke-width="8"/>
+  <text x="256" y="246" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="800" font-size="136" fill="#ffffff" letter-spacing="4">TOEIC</text>
+  <text x="256" y="346" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-weight="700" font-size="68" fill="#93c5fd">高頻刷題</text>
+</svg>
