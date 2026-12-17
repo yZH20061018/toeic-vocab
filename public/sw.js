@@ -1,4 +1,4 @@
-const CACHE_NAME = "toeic-parker-v11";
+const CACHE_NAME = "toeic-parker-v12";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
