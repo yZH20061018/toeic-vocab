@@ -678,7 +678,7 @@
 
     // 4 Options
     const optionsGrid = el("div", "options-grid");
-    const showOptionExplain = Boolean(feedback && !feedback.isCorrect);
+    const showOptionExplain = Boolean(feedback);
     question.options.forEach(function (opt, idx) {
       const optWord = wordMap[opt.id];
       const btn = el("button", "option-btn");
