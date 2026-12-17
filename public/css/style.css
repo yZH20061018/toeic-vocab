@@ -213,8 +213,9 @@ body {
   flex: 1;
 }
 
+[hidden],
 .view[hidden] {
-  display: none;
+  display: none !important;
 }
 
 /* Controls */
@@ -415,6 +416,18 @@ body {
 .collection-practice-btn {
   white-space: nowrap;
   min-height: 42px;
+}
+
+.card-nav-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.card-nav-row button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .prompt-box {
