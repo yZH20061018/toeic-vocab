@@ -668,6 +668,9 @@
       : "中 → 英｜請選出對應的英文單字";
     promptBox.appendChild(el("div", "prompt-direction", dirLabel));
     promptBox.appendChild(el("div", "prompt-main", question.prompt));
+    if (question.direction === "en-to-zh" && word.ipa) {
+      promptBox.appendChild(el("div", "prompt-ipa", word.ipa));
+    }
     if (question.direction === "zh-to-en" && question.promptPos) {
       promptBox.appendChild(el("span", "prompt-pos", question.promptPos));
     }
@@ -675,12 +678,29 @@
 
     // 4 Options
     const optionsGrid = el("div", "options-grid");
+    const showOptionExplain = Boolean(feedback && !feedback.isCorrect);
     question.options.forEach(function (opt, idx) {
+      const optWord = wordMap[opt.id];
       const btn = el("button", "option-btn");
       btn.type = "button";
       btn.dataset.optionIndex = String(idx);
       btn.appendChild(el("span", "option-key", OPTION_KEYS[idx] || String(idx + 1)));
-      btn.appendChild(el("span", "option-text", opt.text));
+
+      const body = el("span", "option-body");
+      const mainLine = el("span", "option-main-line");
+      mainLine.appendChild(el("span", "option-text", opt.text));
+      if (question.direction === "zh-to-en" && optWord && optWord.ipa) {
+        mainLine.appendChild(el("span", "option-ipa", optWord.ipa));
+      }
+      body.appendChild(mainLine);
+
+      if (showOptionExplain && optWord) {
+        const explainText = question.direction === "zh-to-en"
+          ? "[" + optWord.pos + "] " + optWord.zh
+          : optWord.en + (optWord.ipa ? " " + optWord.ipa : "") + " [" + optWord.pos + "]";
+        body.appendChild(el("span", "option-explain", explainText));
+      }
+      btn.appendChild(body);
 
       if (feedback) {
         btn.disabled = true;
@@ -690,6 +710,7 @@
           btn.classList.add("wrong");
         } else {
           btn.classList.add("dimmed");
+          if (showOptionExplain) btn.classList.add("has-explain");
         }
       } else {
         btn.addEventListener("click", function () {
@@ -713,7 +734,11 @@
         )
       );
       fb.appendChild(
-        el("div", "feedback-detail", word.en + "  [" + word.pos + "]  " + word.zh)
+        el(
+          "div",
+          "feedback-detail",
+          word.en + (word.ipa ? "  " + word.ipa : "") + "  [" + word.pos + "]  " + word.zh
+        )
       );
       const nextBtn = el("button", "primary-btn full-width", "下一題 →");
       nextBtn.type = "button";
@@ -813,6 +838,7 @@
     const enGroup = el("div", "word-en-group");
     enGroup.appendChild(el("span", "word-en", w.en));
     enGroup.appendChild(el("span", "word-pos", w.pos));
+    if (w.ipa) enGroup.appendChild(el("span", "word-ipa", w.ipa));
     top.appendChild(enGroup);
 
     const statusPill = rec && rec.seen
