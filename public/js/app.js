@@ -104,6 +104,43 @@
   }
 
   let activeTtsAudio = null;
+  const MAX_TTS_CACHE = 40;
+  const ttsAudioCache = new Map();
+
+  function buildTtsUrl(text) {
+    return "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=" + encodeURIComponent(text);
+  }
+
+  function getOrCreateTtsAudio(text) {
+    const key = String(text || "").trim().toLowerCase();
+    if (!key) return null;
+    const cached = ttsAudioCache.get(key);
+    if (cached && !cached.error) {
+      return cached;
+    }
+    const audio = new Audio(buildTtsUrl(text));
+    audio.preload = "auto";
+    ttsAudioCache.set(key, audio);
+    if (ttsAudioCache.size > MAX_TTS_CACHE) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      if (oldestKey && ttsAudioCache.get(oldestKey) !== activeTtsAudio) {
+        ttsAudioCache.delete(oldestKey);
+      }
+    }
+    return audio;
+  }
+
+  function preloadEnglish(text) {
+    if (!text) return;
+    try {
+      const audio = getOrCreateTtsAudio(text);
+      if (audio && audio.readyState === 0) {
+        audio.load();
+      }
+    } catch (_) {
+      // Ignore preload errors
+    }
+  }
 
   function speakWithSpeechSynthesis(text) {
     if (!("speechSynthesis" in window)) return;
@@ -135,14 +172,16 @@
       try { window.speechSynthesis.cancel(); } catch (_) {}
     }
     try {
-      const url = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&q=" + encodeURIComponent(text);
-      const audio = new Audio(url);
+      const audio = getOrCreateTtsAudio(text);
+      if (!audio) return;
       activeTtsAudio = audio;
+      try { audio.currentTime = 0; } catch (_) {}
       let fellBack = false;
       const fallback = function () {
         if (fellBack || activeTtsAudio !== audio) return;
         fellBack = true;
         activeTtsAudio = null;
+        ttsAudioCache.delete(String(text).trim().toLowerCase());
         speakWithSpeechSynthesis(text);
       };
       audio.addEventListener("error", fallback, { once: true });
@@ -575,6 +614,7 @@
 
     const word = wordMap[question.wordId];
     syncHistoryWithQuestion(zone, question);
+    preloadEnglish(word.en);
     const unitInfo = unitMap[word.unit];
     const rec = state.records[word.id] || { seen: false, correct: 0, wrong: 0 };
     const weight = E.computeWeight(rec);
