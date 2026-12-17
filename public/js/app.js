@@ -455,7 +455,16 @@
     if (!question) return;
     const list = zoneHistory[zone];
     const idx = zoneHistoryIndex[zone];
-    if (idx >= 0 && list[idx] && list[idx].question === question) return;
+    if (
+      idx >= 0 &&
+      list[idx] &&
+      list[idx].question &&
+      list[idx].question.wordId === question.wordId &&
+      list[idx].question.direction === question.direction
+    ) {
+      list[idx].question = question;
+      return;
+    }
     if (idx >= 0 && idx < list.length - 1) {
       list.splice(idx + 1);
     }
