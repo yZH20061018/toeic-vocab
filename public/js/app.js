@@ -20,6 +20,9 @@
   let wrongbookAnswerFeedback = null;
   let favoritesPracticing = false;
   let wrongbookPracticing = false;
+  const MAX_HISTORY = 50;
+  const zoneHistory = { quiz: [], unseen: [], favorites: [], wrongbook: [] };
+  const zoneHistoryIndex = { quiz: -1, unseen: -1, favorites: -1, wrongbook: -1 };
   let wordlistFiltered = [];
   let wordlistLimit = PAGE_SIZE;
 
@@ -338,7 +341,7 @@
     return q;
   }
 
-  function ensureUnseenQuestion(forceNew) {
+  function ensureUnseenQuestion(forceNew, skipWordId) {
     const pool = getScopedWords(state.session.unitFilter);
     if (!forceNew && isQuestionValidForPool(state.session.currentUnseenQuestion, pool, true)) {
       const hydrated = hydrateQuestionFromVocab(state.session.currentUnseenQuestion);
@@ -347,7 +350,25 @@
         return hydrated;
       }
     }
-    const word = E.pickUnseenWord(pool, state.records, state.session.unseenOrder);
+    let word = null;
+    if (skipWordId) {
+      const unseenList = pool.filter(function (w) {
+        return !state.records[w.id] || !state.records[w.id].seen;
+      });
+      if (unseenList.length > 1) {
+        if (state.session.unseenOrder === "random") {
+          const others = unseenList.filter(function (w) { return w.id !== skipWordId; });
+          word = others[Math.floor(Math.random() * others.length)];
+        } else {
+          const idx = unseenList.findIndex(function (w) { return w.id === skipWordId; });
+          word = unseenList[(idx + 1) % unseenList.length];
+        }
+      } else if (unseenList.length === 1) {
+        word = unseenList[0];
+      }
+    } else {
+      word = E.pickUnseenWord(pool, state.records, state.session.unseenOrder);
+    }
     if (!word) {
       state.session.currentUnseenQuestion = null;
       persist();
@@ -409,6 +430,53 @@
     else if (zone === "favorites") favoritesAnswerFeedback = val;
     else if (zone === "wrongbook") wrongbookAnswerFeedback = val;
     else quizAnswerFeedback = val;
+  }
+
+  function getSessionQuestionKey(zone) {
+    if (zone === "unseen") return "currentUnseenQuestion";
+    if (zone === "favorites") return "currentFavoritesQuestion";
+    if (zone === "wrongbook") return "currentWrongBookQuestion";
+    return "currentQuizQuestion";
+  }
+
+  function resetZoneHistory(zone) {
+    if (zone) {
+      zoneHistory[zone] = [];
+      zoneHistoryIndex[zone] = -1;
+      return;
+    }
+    ["quiz", "unseen", "favorites", "wrongbook"].forEach(function (z) {
+      zoneHistory[z] = [];
+      zoneHistoryIndex[z] = -1;
+    });
+  }
+
+  function syncHistoryWithQuestion(zone, question) {
+    if (!question) return;
+    const list = zoneHistory[zone];
+    const idx = zoneHistoryIndex[zone];
+    if (idx >= 0 && list[idx] && list[idx].question === question) return;
+    if (idx >= 0 && idx < list.length - 1) {
+      list.splice(idx + 1);
+    }
+    list.push({ question: question, feedback: getZoneFeedback(zone) });
+    if (list.length > MAX_HISTORY) {
+      list.shift();
+    }
+    zoneHistoryIndex[zone] = list.length - 1;
+  }
+
+  function goPrevQuestion(zone) {
+    const idx = zoneHistoryIndex[zone];
+    if (idx <= 0) return;
+    const prevIdx = idx - 1;
+    const entry = zoneHistory[zone][prevIdx];
+    if (!entry) return;
+    zoneHistoryIndex[zone] = prevIdx;
+    state.session[getSessionQuestionKey(zone)] = entry.feedback ? null : entry.question;
+    setZoneFeedback(zone, entry.feedback || null);
+    syncHeaderAndBadges();
+    renderQuestionStage(zone);
   }
 
   function renderEmptyState(container, icon, title, desc, btnLabel, onClick) {
@@ -497,6 +565,7 @@
     }
 
     const word = wordMap[question.wordId];
+    syncHistoryWithQuestion(zone, question);
     const unitInfo = unitMap[word.unit];
     const rec = state.records[word.id] || { seen: false, correct: 0, wrong: 0 };
     const weight = E.computeWeight(rec);
@@ -607,6 +676,24 @@
       card.appendChild(fb);
     }
 
+    // Prev / Next navigation row
+    const navRow = el("div", "card-nav-row");
+    const prevBtn = el("button", "secondary-btn", "← 上一題");
+    prevBtn.type = "button";
+    prevBtn.disabled = zoneHistoryIndex[zone] <= 0;
+    prevBtn.addEventListener("click", function () {
+      goPrevQuestion(zone);
+    });
+    navRow.appendChild(prevBtn);
+
+    const skipNextBtn = el("button", "secondary-btn", "下一題 →");
+    skipNextBtn.type = "button";
+    skipNextBtn.addEventListener("click", function () {
+      advanceNextQuestion(zone);
+    });
+    navRow.appendChild(skipNextBtn);
+    card.appendChild(navRow);
+
     container.appendChild(card);
   }
 
@@ -619,26 +706,47 @@
     const nextWeight = E.computeWeight(state.records[question.wordId]);
 
     state.session.recentIds = state.session.recentIds.concat([question.wordId]).slice(-5);
-    if (zone === "unseen") state.session.currentUnseenQuestion = null;
-    else if (zone === "favorites") state.session.currentFavoritesQuestion = null;
-    else if (zone === "wrongbook") state.session.currentWrongBookQuestion = null;
-    else state.session.currentQuizQuestion = null;
+    state.session[getSessionQuestionKey(zone)] = null;
 
-    setZoneFeedback(zone, {
+    const fbObj = {
       question: question,
       selectedId: selectedOpt.id,
       isCorrect: isCorrect,
       prevWeight: prevWeight,
       nextWeight: nextWeight
-    });
+    };
+    setZoneFeedback(zone, fbObj);
+    const curIdx = zoneHistoryIndex[zone];
+    if (curIdx >= 0 && zoneHistory[zone][curIdx]) {
+      zoneHistory[zone][curIdx].feedback = fbObj;
+    }
     persist();
     syncHeaderAndBadges();
     renderQuestionStage(zone);
   }
 
   function advanceNextQuestion(zone) {
+    const list = zoneHistory[zone];
+    const idx = zoneHistoryIndex[zone];
+    if (idx >= 0 && idx < list.length - 1) {
+      const nextEntry = list[idx + 1];
+      zoneHistoryIndex[zone] = idx + 1;
+      state.session[getSessionQuestionKey(zone)] = nextEntry.feedback ? null : nextEntry.question;
+      setZoneFeedback(zone, nextEntry.feedback || null);
+      syncHeaderAndBadges();
+      renderQuestionStage(zone);
+      return;
+    }
+
+    const activeFb = getZoneFeedback(zone);
+    const currentQ = activeFb ? activeFb.question : state.session[getSessionQuestionKey(zone)];
+    const skipId = (!activeFb && currentQ) ? currentQ.wordId : null;
+    if (skipId) {
+      state.session.recentIds = state.session.recentIds.concat([skipId]).slice(-5);
+    }
+
     setZoneFeedback(zone, null);
-    if (zone === "unseen") ensureUnseenQuestion(true);
+    if (zone === "unseen") ensureUnseenQuestion(true, skipId);
     else if (zone === "favorites" || zone === "wrongbook") ensureCollectionQuestion(zone, true);
     else ensureQuizQuestion(true);
     syncHeaderAndBadges();
@@ -858,6 +966,8 @@
       state.session.currentUnseenQuestion = null;
       quizAnswerFeedback = null;
       unseenAnswerFeedback = null;
+      resetZoneHistory("quiz");
+      resetZoneHistory("unseen");
       persist();
       syncHeaderAndBadges();
       syncModeAndOrderControls();
@@ -888,27 +998,37 @@
     dom.favoritesUnitSelect.addEventListener("change", function () {
       state.session.currentFavoritesQuestion = null;
       favoritesAnswerFeedback = null;
+      resetZoneHistory("favorites");
       renderFavoritesView();
     });
 
     dom.favoritesPracticeBtn.addEventListener("click", function () {
       favoritesPracticing = !favoritesPracticing;
       favoritesAnswerFeedback = null;
-      if (favoritesPracticing) state.session.currentFavoritesQuestion = null;
+      if (favoritesPracticing) {
+        state.session.currentFavoritesQuestion = null;
+        resetZoneHistory("favorites");
+      }
       renderFavoritesView();
+      if (favoritesPracticing) window.scrollTo({ top: 0, behavior: "smooth" });
     });
 
     dom.wrongbookUnitSelect.addEventListener("change", function () {
       state.session.currentWrongBookQuestion = null;
       wrongbookAnswerFeedback = null;
+      resetZoneHistory("wrongbook");
       renderWrongBookView();
     });
 
     dom.wrongbookPracticeBtn.addEventListener("click", function () {
       wrongbookPracticing = !wrongbookPracticing;
       wrongbookAnswerFeedback = null;
-      if (wrongbookPracticing) state.session.currentWrongBookQuestion = null;
+      if (wrongbookPracticing) {
+        state.session.currentWrongBookQuestion = null;
+        resetZoneHistory("wrongbook");
+      }
       renderWrongBookView();
+      if (wrongbookPracticing) window.scrollTo({ top: 0, behavior: "smooth" });
     });
 
     dom.modeBtns.forEach(function (btn) {
@@ -924,6 +1044,7 @@
         unseenAnswerFeedback = null;
         favoritesAnswerFeedback = null;
         wrongbookAnswerFeedback = null;
+        resetZoneHistory();
         persist();
         syncModeAndOrderControls();
         if (state.session.activeTab === "quiz") renderQuestionStage("quiz");
@@ -1047,6 +1168,7 @@
       wrongbookAnswerFeedback = null;
       favoritesPracticing = false;
       wrongbookPracticing = false;
+      resetZoneHistory();
       persist();
       dom.resetInitialWrap.hidden = false;
       dom.resetConfirmWrap.hidden = true;
