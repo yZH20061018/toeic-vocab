@@ -452,6 +452,54 @@ body {
   word-break: break-word;
 }
 
+.prompt-ipa {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-family: "Segoe UI", "Lucida Sans Unicode", system-ui, sans-serif;
+}
+
+.word-ipa {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-family: "Segoe UI", "Lucida Sans Unicode", system-ui, sans-serif;
+}
+
+.option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.option-main-line {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.option-ipa {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  font-family: "Segoe UI", "Lucida Sans Unicode", system-ui, sans-serif;
+}
+
+.option-explain {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.option-btn.dimmed.has-explain {
+  opacity: 0.85;
+}
+
 .prompt-pos {
   display: inline-block;
   margin-top: 6px;
