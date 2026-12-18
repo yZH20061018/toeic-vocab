@@ -108,6 +108,13 @@
     return unseen[0];
   }
 
+  function pickRandomRound(pool, count, rng) {
+    if (!Array.isArray(pool) || pool.length === 0) return [];
+    const shuffled = shuffleCopy(pool, rng);
+    if (!count || count <= 0 || count >= shuffled.length) return shuffled;
+    return shuffled.slice(0, count);
+  }
+
   function computeWordSimilarity(aRaw, bRaw) {
     const a = normEn(aRaw);
     const b = normEn(bRaw);
@@ -330,6 +337,7 @@
     clearWrongRecord: clearWrongRecord,
     pickWeightedWord: pickWeightedWord,
     pickUnseenWord: pickUnseenWord,
+    pickRandomRound: pickRandomRound,
     buildQuestion: buildQuestion,
     filterAndSortWords: filterAndSortWords,
     computeStats: computeStats

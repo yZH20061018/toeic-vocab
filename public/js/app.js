@@ -20,6 +20,8 @@
   let wrongbookAnswerFeedback = null;
   let favoritesPracticing = false;
   let wrongbookPracticing = false;
+  let favoritesRoundSize = 10;
+  let favoritesRound = null;
   const MAX_HISTORY = 50;
   const zoneHistory = { quiz: [], unseen: [], favorites: [], wrongbook: [] };
   const zoneHistoryIndex = { quiz: -1, unseen: -1, favorites: -1, wrongbook: -1 };
@@ -61,6 +63,7 @@
     wrongbookStage: document.getElementById("wrongbook-stage"),
     modeBtns: Array.from(document.querySelectorAll(".mode-btn")),
     orderBtns: Array.from(document.querySelectorAll(".order-btn")),
+    roundSizeBtns: Array.from(document.querySelectorAll(".round-size-btn")),
     wordlistSearch: document.getElementById("wordlist-search"),
     wordlistUnitSelect: document.getElementById("wordlist-unit-select"),
     wordlistStatusSelect: document.getElementById("wordlist-status-select"),
@@ -422,12 +425,73 @@
     return q;
   }
 
+  function startFavoritesRound(customWordIds) {
+    let words = [];
+    if (Array.isArray(customWordIds) && customWordIds.length > 0) {
+      words = customWordIds.map(function (id) { return wordMap[id]; }).filter(Boolean);
+      words = E.pickRandomRound(words, 0);
+    } else {
+      const pool = getFavoritesPool(dom.favoritesUnitSelect.value);
+      words = E.pickRandomRound(pool, favoritesRoundSize);
+    }
+    if (words.length === 0) {
+      favoritesRound = null;
+      favoritesPracticing = false;
+      state.session.currentFavoritesQuestion = null;
+      renderFavoritesView();
+      return;
+    }
+    favoritesRound = {
+      queue: words.map(function (w) { return w.id; }),
+      index: 0,
+      results: Object.create(null),
+      done: false
+    };
+    favoritesPracticing = true;
+    favoritesAnswerFeedback = null;
+    resetZoneHistory("favorites");
+    const firstWord = wordMap[favoritesRound.queue[0]];
+    const q = E.buildQuestion(firstWord, vocab.words, state.session.quizMode);
+    state.session.currentFavoritesQuestion = q;
+    persist();
+    renderFavoritesView();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
   function ensureCollectionQuestion(zone, forceNew) {
     const isFav = zone === "favorites";
-    const pool = isFav
-      ? getFavoritesPool(dom.favoritesUnitSelect.value)
-      : getWrongBookPool(dom.wrongbookUnitSelect.value);
-    const sessionKey = isFav ? "currentFavoritesQuestion" : "currentWrongBookQuestion";
+    if (isFav) {
+      if (!favoritesRound || !Array.isArray(favoritesRound.queue) || favoritesRound.queue.length === 0) {
+        return null;
+      }
+      if (favoritesRound.done || favoritesRound.index >= favoritesRound.queue.length) {
+        return null;
+      }
+      const targetId = favoritesRound.queue[favoritesRound.index];
+      const targetWord = wordMap[targetId];
+      if (!targetWord) return null;
+      if (
+        !forceNew &&
+        state.session.currentFavoritesQuestion &&
+        state.session.currentFavoritesQuestion.wordId === targetId &&
+        (state.session.quizMode === "mixed" || state.session.currentFavoritesQuestion.direction === state.session.quizMode)
+      ) {
+        const hydrated = hydrateQuestionFromVocab(state.session.currentFavoritesQuestion);
+        if (hydrated) {
+          state.session.currentFavoritesQuestion = hydrated;
+          return hydrated;
+        }
+      }
+      const fq = E.buildQuestion(targetWord, vocab.words, state.session.quizMode);
+      state.session.currentFavoritesQuestion = fq;
+      persist();
+      if (state.session.autoSpeak && fq.direction === "en-to-zh") {
+        speakEnglish(targetWord.en);
+      }
+      return fq;
+    }
+    const pool = getWrongBookPool(dom.wrongbookUnitSelect.value);
+    const sessionKey = "currentWrongBookQuestion";
     if (pool.length === 0) {
       state.session[sessionKey] = null;
       persist();
@@ -521,10 +585,89 @@
     const entry = zoneHistory[zone][prevIdx];
     if (!entry) return;
     zoneHistoryIndex[zone] = prevIdx;
+    if (zone === "favorites" && favoritesRound) {
+      favoritesRound.index = Math.max(0, prevIdx);
+      favoritesRound.done = false;
+    }
     state.session[getSessionQuestionKey(zone)] = entry.feedback ? null : entry.question;
     setZoneFeedback(zone, entry.feedback || null);
     syncHeaderAndBadges();
     renderQuestionStage(zone);
+  }
+
+  function renderFavoritesRoundSummary(container) {
+    const queue = favoritesRound ? favoritesRound.queue : [];
+    const results = favoritesRound ? favoritesRound.results : {};
+    const wrongWords = [];
+    let correctCount = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const id = queue[i];
+      if (results[id] === true) {
+        correctCount++;
+      } else if (wordMap[id]) {
+        wrongWords.push(wordMap[id]);
+      }
+    }
+
+    container.textContent = "";
+    const card = el("article", "quiz-card round-summary-card");
+    const allCorrect = wrongWords.length === 0;
+    card.appendChild(el("h2", "empty-title", allCorrect ? "🎉 本輪全部答對！" : "📊 本輪練習結算"));
+
+    const statsGrid = el("div", "stats-grid");
+    const boxTotal = el("div", "stat-box");
+    boxTotal.appendChild(el("span", "stat-val", String(queue.length)));
+    boxTotal.appendChild(el("span", "stat-lbl", "本輪題數"));
+    statsGrid.appendChild(boxTotal);
+
+    const boxCorrect = el("div", "stat-box");
+    boxCorrect.appendChild(el("span", "stat-val", String(correctCount)));
+    boxCorrect.appendChild(el("span", "stat-lbl", "答對題數"));
+    statsGrid.appendChild(boxCorrect);
+
+    const boxWrong = el("div", "stat-box");
+    boxWrong.appendChild(el("span", "stat-val", String(wrongWords.length)));
+    boxWrong.appendChild(el("span", "stat-lbl", "答錯題數"));
+    statsGrid.appendChild(boxWrong);
+    card.appendChild(statsGrid);
+
+    const actions = el("div", "round-summary-actions");
+    if (!allCorrect) {
+      const retryWrongBtn = el("button", "primary-btn", "🔁 重練錯題 (" + wrongWords.length + " 題)");
+      retryWrongBtn.type = "button";
+      retryWrongBtn.id = "favorites-retry-wrong-btn";
+      retryWrongBtn.addEventListener("click", function () {
+        startFavoritesRound(wrongWords.map(function (w) { return w.id; }));
+      });
+      actions.appendChild(retryWrongBtn);
+    }
+
+    const newRoundBtn = el("button", allCorrect ? "primary-btn" : "secondary-btn", "🔄 再練一輪");
+    newRoundBtn.type = "button";
+    newRoundBtn.addEventListener("click", function () {
+      startFavoritesRound();
+    });
+    actions.appendChild(newRoundBtn);
+
+    const backBtn = el("button", "secondary-btn", "← 返回列表");
+    backBtn.type = "button";
+    backBtn.addEventListener("click", function () {
+      favoritesPracticing = false;
+      favoritesRound = null;
+      renderFavoritesView();
+    });
+    actions.appendChild(backBtn);
+    card.appendChild(actions);
+
+    if (wrongWords.length > 0) {
+      const listWrap = el("div", "wordlist-container");
+      for (let i = 0; i < wrongWords.length; i++) {
+        listWrap.appendChild(buildWordRow(wrongWords[i], null, { hideWeight: true }));
+      }
+      card.appendChild(listWrap);
+    }
+
+    container.appendChild(card);
   }
 
   function renderEmptyState(container, icon, title, desc, btnLabel, onClick) {
@@ -546,6 +689,11 @@
     const isUnseenZone = zone === "unseen";
     const container = getZoneStage(zone);
     const feedback = getZoneFeedback(zone);
+
+    if (zone === "favorites" && favoritesRound && favoritesRound.done) {
+      renderFavoritesRoundSummary(container);
+      return;
+    }
 
     let question = null;
     if (feedback) {
@@ -626,7 +774,11 @@
     const meta = el("div", "card-meta");
     const tags = el("div", "meta-tags");
     tags.appendChild(el("span", "pill pill-unit", unitInfo ? unitInfo.title : "Unit " + word.unit));
-    tags.appendChild(el("span", "pill pill-weight", "權重 " + weight.toFixed(2)));
+    if (zone === "favorites" && favoritesRound) {
+      tags.appendChild(el("span", "pill pill-seen", "第 " + (favoritesRound.index + 1) + " / " + favoritesRound.queue.length + " 題"));
+    } else {
+      tags.appendChild(el("span", "pill pill-weight", "權重 " + weight.toFixed(2)));
+    }
     tags.appendChild(el("span", "pill", "對 " + rec.correct + " · 錯 " + rec.wrong));
     meta.appendChild(tags);
 
@@ -648,16 +800,6 @@
     speakBtn.type = "button";
     speakBtn.addEventListener("click", function () { speakEnglish(word.en); });
     tools.appendChild(speakBtn);
-
-    const ytUrl = buildYoutubeUrl(word);
-    if (ytUrl) {
-      const ytLink = el("a", "tool-btn", "▶ " + word.timestamp);
-      ytLink.href = ytUrl;
-      ytLink.target = "_blank";
-      ytLink.rel = "noopener noreferrer";
-      ytLink.title = "前往怕渴英文原片時間軸";
-      tools.appendChild(ytLink);
-    }
     meta.appendChild(tools);
     card.appendChild(meta);
 
@@ -724,13 +866,14 @@
     // Answer Feedback + Next Button
     if (feedback) {
       const fb = el("div", "feedback-box " + (feedback.isCorrect ? "is-correct" : "is-wrong"));
-      const weightTransition =
-        "權重 " + feedback.prevWeight.toFixed(2) + " → " + feedback.nextWeight.toFixed(2);
+      const weightSuffix = zone === "favorites"
+        ? ""
+        : "（權重 " + feedback.prevWeight.toFixed(2) + " → " + feedback.nextWeight.toFixed(2) + "）";
       fb.appendChild(
         el(
           "div",
           "feedback-title",
-          (feedback.isCorrect ? "✅ 答對了！" : "❌ 答錯了，再多記一次！") + "（" + weightTransition + "）"
+          (feedback.isCorrect ? "✅ 答對了！" : "❌ 答錯了，再多記一次！") + weightSuffix
         )
       );
       fb.appendChild(
@@ -740,7 +883,8 @@
           word.en + (word.ipa ? "  " + word.ipa : "") + "  [" + word.pos + "]  " + word.zh
         )
       );
-      const nextBtn = el("button", "primary-btn full-width", "下一題 →");
+      const isLastFav = zone === "favorites" && favoritesRound && favoritesRound.index >= favoritesRound.queue.length - 1;
+      const nextBtn = el("button", "primary-btn full-width", isLastFav ? "查看結算 →" : "下一題 →");
       nextBtn.type = "button";
       nextBtn.id = zone + "-next-btn";
       nextBtn.addEventListener("click", function () {
@@ -782,6 +926,10 @@
     state.session.recentIds = state.session.recentIds.concat([question.wordId]).slice(-5);
     state.session[getSessionQuestionKey(zone)] = null;
 
+    if (zone === "favorites" && favoritesRound) {
+      favoritesRound.results[question.wordId] = isCorrect;
+    }
+
     const fbObj = {
       question: question,
       selectedId: selectedOpt.id,
@@ -805,10 +953,30 @@
     if (idx >= 0 && idx < list.length - 1) {
       const nextEntry = list[idx + 1];
       zoneHistoryIndex[zone] = idx + 1;
+      if (zone === "favorites" && favoritesRound) {
+        favoritesRound.index = idx + 1;
+        favoritesRound.done = false;
+      }
       state.session[getSessionQuestionKey(zone)] = nextEntry.feedback ? null : nextEntry.question;
       setZoneFeedback(zone, nextEntry.feedback || null);
       syncHeaderAndBadges();
       renderQuestionStage(zone);
+      return;
+    }
+
+    if (zone === "favorites" && favoritesRound) {
+      favoritesAnswerFeedback = null;
+      favoritesRound.index++;
+      if (favoritesRound.index >= favoritesRound.queue.length) {
+        favoritesRound.done = true;
+        state.session.currentFavoritesQuestion = null;
+        persist();
+        renderQuestionStage("favorites");
+        return;
+      }
+      ensureCollectionQuestion("favorites", true);
+      syncHeaderAndBadges();
+      renderQuestionStage("favorites");
       return;
     }
 
@@ -827,10 +995,11 @@
     renderQuestionStage(zone);
   }
 
-  function buildWordRow(w, extraActionBtn) {
+  function buildWordRow(w, extraActionBtn, opts) {
     const rec = state.records[w.id];
     const weight = E.computeWeight(rec);
     const u = unitMap[w.unit];
+    const hideWeight = Boolean(opts && opts.hideWeight);
 
     const row = el("article", "word-row");
 
@@ -852,7 +1021,9 @@
     const bottom = el("div", "word-row-bottom");
     const metaTags = el("div", "meta-tags");
     metaTags.appendChild(el("span", "pill", u ? u.title : "U" + w.unit));
-    metaTags.appendChild(el("span", "pill pill-weight", "權重 " + weight.toFixed(2)));
+    if (!hideWeight) {
+      metaTags.appendChild(el("span", "pill pill-weight", "權重 " + weight.toFixed(2)));
+    }
     const c = rec ? rec.correct : 0;
     const wr = rec ? rec.wrong : 0;
     metaTags.appendChild(el("span", wr > 0 ? "pill pill-wrong" : "pill", "對 " + c + " · 錯 " + wr));
@@ -866,15 +1037,6 @@
     spk.ariaLabel = "朗讀 " + w.en;
     spk.addEventListener("click", function () { speakEnglish(w.en); });
     tools.appendChild(spk);
-
-    const ytUrl = buildYoutubeUrl(w);
-    if (ytUrl) {
-      const yt = el("a", "tool-btn", "▶ " + w.timestamp);
-      yt.href = ytUrl;
-      yt.target = "_blank";
-      yt.rel = "noopener noreferrer";
-      tools.appendChild(yt);
-    }
     bottom.appendChild(tools);
     row.appendChild(bottom);
 
@@ -885,7 +1047,7 @@
     const isPracticing = opts.practicing;
     const pool = opts.pool;
     opts.scopeHint.textContent = opts.hintPrefix + pool.length + " 個單字";
-    opts.practiceBtn.textContent = isPracticing ? "← 返回列表" : opts.startLabel;
+    opts.practiceBtn.textContent = isPracticing ? (opts.stopLabel || "← 返回列表") : opts.startLabel;
     opts.practiceBtn.disabled = !isPracticing && pool.length === 0;
 
     opts.listContainer.hidden = isPracticing;
@@ -904,7 +1066,7 @@
     const frag = document.createDocumentFragment();
     for (let i = 0; i < pool.length; i++) {
       const w = pool[i];
-      frag.appendChild(buildWordRow(w, opts.makeActionBtn(w)));
+      frag.appendChild(buildWordRow(w, opts.makeActionBtn(w), { hideWeight: Boolean(opts.hideWeight) }));
     }
     opts.listContainer.appendChild(frag);
   }
@@ -921,6 +1083,8 @@
       stage: dom.favoritesStage,
       hintPrefix: "共收藏 ",
       startLabel: "▶ 練習我的最愛",
+      stopLabel: "結束練習",
+      hideWeight: true,
       emptyIcon: "⭐",
       emptyTitle: "尚未收藏任何單字",
       emptyDesc: "在每題題目前點擊「☆ 加入最愛」，就能把題目存進這個資料夾。",
@@ -1073,19 +1237,36 @@
     dom.favoritesUnitSelect.addEventListener("change", function () {
       state.session.currentFavoritesQuestion = null;
       favoritesAnswerFeedback = null;
+      favoritesPracticing = false;
+      favoritesRound = null;
       resetZoneHistory("favorites");
       renderFavoritesView();
     });
 
+    dom.roundSizeBtns.forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        const size = Number(btn.dataset.size) || 0;
+        favoritesRoundSize = size;
+        dom.roundSizeBtns.forEach(function (b) {
+          b.classList.toggle("active", b === btn);
+        });
+        if (favoritesPracticing) {
+          startFavoritesRound();
+        }
+      });
+    });
+
     dom.favoritesPracticeBtn.addEventListener("click", function () {
-      favoritesPracticing = !favoritesPracticing;
-      favoritesAnswerFeedback = null;
       if (favoritesPracticing) {
+        favoritesPracticing = false;
+        favoritesRound = null;
+        favoritesAnswerFeedback = null;
         state.session.currentFavoritesQuestion = null;
         resetZoneHistory("favorites");
+        renderFavoritesView();
+        return;
       }
-      renderFavoritesView();
-      if (favoritesPracticing) window.scrollTo({ top: 0, behavior: "smooth" });
+      startFavoritesRound();
     });
 
     dom.wrongbookUnitSelect.addEventListener("change", function () {
