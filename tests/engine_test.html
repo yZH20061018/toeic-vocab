@@ -364,6 +364,20 @@
         assertEqual(JSON.stringify(legacyImported.state.favorites), JSON.stringify([]));
       });
 
+      test("pickRandomRound returns unique shuffled subset of requested count without weights", () => {
+        const E = window.ToeicEngine;
+        assert(typeof E.pickRandomRound === "function", "pickRandomRound must be exported");
+        const round3 = E.pickRandomRound(sampleWords, 3, makeRng(99));
+        assertEqual(round3.length, 3);
+        const ids = new Set(round3.map(w => w.id));
+        assertEqual(ids.size, 3, "round words must be unique");
+
+        const roundAll = E.pickRandomRound(sampleWords, 0, makeRng(99));
+        assertEqual(roundAll.length, sampleWords.length);
+        const roundCap = E.pickRandomRound(sampleWords, 50, makeRng(99));
+        assertEqual(roundCap.length, sampleWords.length);
+      });
+
       const passed = results.filter(r => r.ok).length;
       const failed = results.length - passed;
       const summaryEl = document.getElementById("test-summary");
