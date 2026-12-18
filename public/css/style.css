@@ -276,7 +276,8 @@ body {
 }
 
 .mode-group,
-.order-group {
+.order-group,
+.round-size-group {
   display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
@@ -288,7 +289,8 @@ body {
 }
 
 .mode-btn,
-.order-btn {
+.order-btn,
+.round-size-btn {
   min-height: 36px;
   padding: 6px 10px;
   border: none;
@@ -302,9 +304,27 @@ body {
 }
 
 .mode-btn.active,
-.order-btn.active {
+.order-btn.active,
+.round-size-btn.active {
   background: var(--primary);
   color: #fff;
+}
+
+.round-summary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.round-summary-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.round-summary-actions button {
+  flex: 1;
+  min-width: 140px;
 }
 
 .scope-hint {
